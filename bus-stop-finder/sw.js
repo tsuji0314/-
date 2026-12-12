@@ -1,5 +1,5 @@
 // アプリ本体(HTML/地図ライブラリ/アイコン)だけをキャッシュする。バス停検索と地図タイルは常にネットワークから取得。
-const CACHE = "busstop-v1";
+const CACHE = "busstop-v2";
 const ASSETS = ["./", "./index.html", "./manifest.webmanifest", "./icons/icon-192.png", "./icons/apple-touch-icon.png",
   "./vendor/leaflet/leaflet.js", "./vendor/leaflet/leaflet.css"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS))); self.skipWaiting(); });

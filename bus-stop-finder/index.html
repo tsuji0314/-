@@ -40,6 +40,11 @@
   .links { margin-top:10px; display:flex; gap:14px; font-size:.85rem; }
   a { color:var(--accent); text-decoration:none; }
   .err { color:#d33; }
+  .install { display:none; background:var(--card); border:1px solid var(--accent); border-radius:14px; padding:12px 14px; margin:8px 0; font-size:.9rem; line-height:1.6; position:relative; }
+  .install.show { display:block; }
+  .install b { color:var(--accent); }
+  .install button { position:absolute; top:6px; right:8px; border:0; background:none; color:var(--sub); font-size:1.2rem; padding:6px; }
+  .btn { min-height:48px; }
   .foot { color:var(--sub); font-size:.75rem; margin-top:24px; line-height:1.6; }
   #map { height:300px; border-radius:16px; border:1px solid var(--line); margin:8px 0; display:none; z-index:0; }
   .pin { width:14px; height:14px; border-radius:50%; background:#fff; border:3px solid var(--accent); box-shadow:0 1px 4px #0006; }
@@ -57,6 +62,11 @@
   <div class="status" id="status" role="status" aria-live="polite">位置情報を取得しています…</div>
 </header>
 <main>
+  <div class="install" id="install">
+    <button id="installClose" aria-label="閉じる">×</button>
+    <b>ホーム画面に追加すると、アプリのようにすぐ開けます</b><br>
+    画面下の共有ボタン <b>□↑</b> →「<b>ホーム画面に追加</b>」→ 右上の「追加」
+  </div>
   <div class="row">
     <button class="btn" id="refresh">現在地を再取得</button>
     <button class="btn ghost" id="manualToggle">緯度経度を入力</button>
@@ -82,6 +92,8 @@ const ENDPOINTS = [
 ];
 const RADII = [300, 800, 2000, 5000];   // 見つからなければ段階的に広げる
 const WALK_M_PER_MIN = 80;
+const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+let lastLocated = 0;
 
 const $ = id => document.getElementById(id);
 const setStatus = (t, err) => { $("status").textContent = t; $("status").classList.toggle("err", !!err); };
@@ -174,7 +186,9 @@ function render(pos, els) {
         <div class="dist">${fmtDist(s.dist)}</div>
       </div>
       <div class="links">
-        <a target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&origin=${pos.lat},${pos.lon}&destination=${dest}&travelmode=walking">経路を見る</a>
+        <a target="_blank" rel="noopener" href="${IS_IOS
+          ? `https://maps.apple.com/?saddr=${pos.lat},${pos.lon}&daddr=${dest}&dirflg=w`
+          : `https://www.google.com/maps/dir/?api=1&origin=${pos.lat},${pos.lon}&destination=${dest}&travelmode=walking`}">経路を見る</a>
         <a target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${s.p.lat}&mlon=${s.p.lon}#map=18/${dest.replace(",", "/")}">地図で見る</a>
       </div>`;
     card.querySelector(".name").textContent = s.name + (s.ref ? ` (${s.ref})` : "");
@@ -202,6 +216,7 @@ async function search(pos, label) {
 function locate() {
   if (!navigator.geolocation) { setStatus("このブラウザは位置情報に対応していません。緯度経度を入力してください。", true); return; }
   setStatus("位置情報を取得しています…");
+  lastLocated = Date.now();
   navigator.geolocation.getCurrentPosition(
     p => search({ lat: p.coords.latitude, lon: p.coords.longitude }, `現在地 (精度 約${Math.round(p.coords.accuracy)}m)`),
     err => {
@@ -223,7 +238,12 @@ $("manual").onsubmit = e => {
 };
 locate();
 // 現在地が変わったら(アプリを前面に戻したとき)再取得できるよう、復帰時に案内を出す
-document.addEventListener("visibilitychange", () => { if (!document.hidden && $("list").children.length) setStatus("移動した場合は「現在地を再取得」を押してください。"); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - lastLocated > 60000) locate(); });
+// iPhone の Safari で、まだホーム画面に追加していなければ案内を出す
+const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+let dismissed = false; try { dismissed = localStorage.getItem("installHint") === "0"; } catch (e) {}
+if (IS_IOS && !standalone && !dismissed) $("install").classList.add("show");
+$("installClose").onclick = () => { $("install").classList.remove("show"); try { localStorage.setItem("installHint", "0"); } catch (e) {} };
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 </script>
 </body>
