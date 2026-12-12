@@ -2,7 +2,14 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a6cff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="バス停">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
 <title>近くのバス停</title>
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <style>
@@ -10,12 +17,13 @@
   @media (prefers-color-scheme: dark) {
     :root { --bg:#10151c; --card:#1a222d; --ink:#eaf0f7; --sub:#93a1b5; --accent:#5aa2ff; --ok:#3ccf82; --line:#2a3544; }
   }
+  html { -webkit-text-size-adjust:100%; }
   * { box-sizing: border-box; }
   body { margin:0; font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; background:var(--bg); color:var(--ink); }
-  header { padding:20px 16px 8px; max-width:640px; margin:0 auto; }
+  header { padding:calc(20px + env(safe-area-inset-top)) 16px 8px; max-width:640px; margin:0 auto; }
   h1 { font-size:1.3rem; margin:0 0 4px; }
   .status { color:var(--sub); font-size:.85rem; min-height:1.2em; }
-  main { max-width:640px; margin:0 auto; padding:8px 16px 40px; }
+  main { max-width:640px; margin:0 auto; padding:8px 16px calc(40px + env(safe-area-inset-bottom)); }
   .btn { appearance:none; border:0; background:var(--accent); color:#fff; font-size:1rem; padding:12px 18px; border-radius:12px; cursor:pointer; font-weight:600; }
   .btn.ghost { background:transparent; color:var(--accent); border:1px solid var(--line); }
   .row { display:flex; gap:8px; flex-wrap:wrap; margin:12px 0; }
@@ -40,7 +48,7 @@
   .card { cursor:pointer; }
   form.manual { display:none; gap:8px; margin:8px 0; }
   form.manual.show { display:flex; }
-  form.manual input { flex:1; min-width:0; padding:10px; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--ink); font-size:.95rem; }
+  form.manual input { flex:1; min-width:0; padding:10px; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--ink); font-size:16px; } /* 16px 未満だと iOS が入力時に拡大する */
 </style>
 </head>
 <body>
@@ -214,6 +222,9 @@ $("manual").onsubmit = e => {
   search({ lat, lon }, "指定地点");
 };
 locate();
+// 現在地が変わったら(アプリを前面に戻したとき)再取得できるよう、復帰時に案内を出す
+document.addEventListener("visibilitychange", () => { if (!document.hidden && $("list").children.length) setStatus("移動した場合は「現在地を再取得」を押してください。"); });
+if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 </script>
 </body>
 </html>
