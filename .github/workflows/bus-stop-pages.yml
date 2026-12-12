@@ -1,7 +1,7 @@
 name: Deploy bus-stop-finder to GitHub Pages
 on:
   push:
-    branches: [main]
+    branches: [claude/repository-selection-method-gul2rw]
     paths: ["bus-stop-finder/**"]
   workflow_dispatch:
 permissions:
