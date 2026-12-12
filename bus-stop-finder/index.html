@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>近くのバス停</title>
+<style>
+  :root { --bg:#f4f6f8; --card:#fff; --ink:#1c2430; --sub:#68758a; --accent:#0a6cff; --ok:#12a150; --line:#e3e8ee; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#10151c; --card:#1a222d; --ink:#eaf0f7; --sub:#93a1b5; --accent:#5aa2ff; --ok:#3ccf82; --line:#2a3544; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:20px 16px 8px; max-width:640px; margin:0 auto; }
+  h1 { font-size:1.3rem; margin:0 0 4px; }
+  .status { color:var(--sub); font-size:.85rem; min-height:1.2em; }
+  main { max-width:640px; margin:0 auto; padding:8px 16px 40px; }
+  .btn { appearance:none; border:0; background:var(--accent); color:#fff; font-size:1rem; padding:12px 18px; border-radius:12px; cursor:pointer; font-weight:600; }
+  .btn.ghost { background:transparent; color:var(--accent); border:1px solid var(--line); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin:12px 0; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:14px 16px; margin:10px 0; }
+  .nearest { border:2px solid var(--accent); }
+  .badge { display:inline-block; font-size:.7rem; background:var(--accent); color:#fff; padding:2px 8px; border-radius:99px; margin-bottom:6px; }
+  .top { display:flex; align-items:center; gap:14px; }
+  .arrow { width:44px; height:44px; flex:none; border-radius:50%; background:var(--bg); display:grid; place-items:center; }
+  .arrow svg { width:26px; height:26px; transition:transform .3s; fill:var(--accent); }
+  .name { font-weight:700; font-size:1.05rem; }
+  .meta { color:var(--sub); font-size:.85rem; margin-top:2px; }
+  .dist { margin-left:auto; text-align:right; font-weight:700; font-size:1.2rem; white-space:nowrap; }
+  .dist small { display:block; font-weight:400; color:var(--sub); font-size:.75rem; }
+  .links { margin-top:10px; display:flex; gap:14px; font-size:.85rem; }
+  a { color:var(--accent); text-decoration:none; }
+  .err { color:#d33; }
+  .foot { color:var(--sub); font-size:.75rem; margin-top:24px; line-height:1.6; }
+  form.manual { display:none; gap:8px; margin:8px 0; }
+  form.manual.show { display:flex; }
+  form.manual input { flex:1; min-width:0; padding:10px; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--ink); font-size:.95rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🚌 近くのバス停</h1>
+  <div class="status" id="status" role="status" aria-live="polite">位置情報を取得しています…</div>
+</header>
+<main>
+  <div class="row">
+    <button class="btn" id="refresh">現在地を再取得</button>
+    <button class="btn ghost" id="manualToggle">緯度経度を入力</button>
+  </div>
+  <form class="manual" id="manual">
+    <input id="lat" placeholder="緯度 (例 35.6812)" inputmode="decimal" required>
+    <input id="lon" placeholder="経度 (例 139.7671)" inputmode="decimal" required>
+    <button class="btn" type="submit">検索</button>
+  </form>
+  <div id="list"></div>
+  <p class="foot">
+    バス停データ: © OpenStreetMap contributors (Overpass API)。地図に未登録のバス停は表示されません。<br>
+    位置情報はこの端末のブラウザ内と OpenStreetMap への検索にのみ使われ、保存されません。
+  </p>
+</main>
+
+<script>
+const ENDPOINTS = [
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+];
+const RADII = [300, 800, 2000, 5000];   // 見つからなければ段階的に広げる
+const WALK_M_PER_MIN = 80;
+
+const $ = id => document.getElementById(id);
+const setStatus = (t, err) => { $("status").textContent = t; $("status").classList.toggle("err", !!err); };
+
+function haversine(a, b) {
+  const R = 6371000, rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+  const h = Math.sin(dLat/2)**2 + Math.cos(a.lat*rad) * Math.cos(b.lat*rad) * Math.sin(dLon/2)**2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+function bearing(a, b) {
+  const rad = Math.PI / 180;
+  const y = Math.sin((b.lon-a.lon)*rad) * Math.cos(b.lat*rad);
+  const x = Math.cos(a.lat*rad) * Math.sin(b.lat*rad) - Math.sin(a.lat*rad) * Math.cos(b.lat*rad) * Math.cos((b.lon-a.lon)*rad);
+  return (Math.atan2(y, x) / rad + 360) % 360;
+}
+const DIRS = ["北","北東","東","南東","南","南西","西","北西"];
+const dirName = d => DIRS[Math.round(d / 45) % 8];
+const fmtDist = m => m < 1000 ? `${Math.round(m)} m` : `${(m/1000).toFixed(1)} km`;
+
+async function overpass(pos, radius) {
+  const q = `[out:json][timeout:20];(node(around:${radius},${pos.lat},${pos.lon})[highway=bus_stop];node(around:${radius},${pos.lat},${pos.lon})[public_transport=platform][bus=yes];);out body;`;
+  let lastErr;
+  for (const url of ENDPOINTS) {
+    try {
+      const res = await fetch(url, { method: "POST", body: "data=" + encodeURIComponent(q),
+        headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      return (await res.json()).elements || [];
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr;
+}
+
+async function findStops(pos) {
+  for (const r of RADII) {
+    setStatus(`半径 ${fmtDist(r)} 以内のバス停を検索中…`);
+    const els = await overpass(pos, r);
+    if (els.length) return { els, radius: r };
+  }
+  return { els: [], radius: RADII.at(-1) };
+}
+
+function render(pos, els) {
+  const stops = els.map(e => {
+    const p = { lat: e.lat, lon: e.lon };
+    return { id: e.id, name: e.tags?.name || e.tags?.["name:ja"] || "(名称なし)", ref: e.tags?.ref,
+      operator: e.tags?.operator, route: e.tags?.route_ref, p,
+      dist: haversine(pos, p), dir: bearing(pos, p) };
+  }).sort((a, b) => a.dist - b.dist).slice(0, 8);
+
+  const list = $("list");
+  list.innerHTML = "";
+  if (!stops.length) { list.innerHTML = '<div class="card">周辺にバス停が見つかりませんでした。</div>'; return; }
+
+  stops.forEach((s, i) => {
+    const card = document.createElement("div");
+    card.className = "card" + (i === 0 ? " nearest" : "");
+    const meta = [dirName(s.dir) + "の方向", `徒歩 約${Math.max(1, Math.round(s.dist / WALK_M_PER_MIN))}分`,
+      s.operator, s.route && "系統 " + s.route].filter(Boolean);
+    const dest = `${s.p.lat},${s.p.lon}`;
+    card.innerHTML = `
+      ${i === 0 ? '<span class="badge">いちばん近い</span>' : ""}
+      <div class="top">
+        <div class="arrow"><svg viewBox="0 0 24 24" style="transform:rotate(${s.dir}deg)"><path d="M12 2 20 21l-8-4-8 4z"/></svg></div>
+        <div><div class="name"></div><div class="meta"></div></div>
+        <div class="dist">${fmtDist(s.dist)}</div>
+      </div>
+      <div class="links">
+        <a target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&origin=${pos.lat},${pos.lon}&destination=${dest}&travelmode=walking">経路を見る</a>
+        <a target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${s.p.lat}&mlon=${s.p.lon}#map=18/${dest.replace(",", "/")}">地図で見る</a>
+      </div>`;
+    card.querySelector(".name").textContent = s.name + (s.ref ? ` (${s.ref})` : "");
+    card.querySelector(".meta").textContent = meta.join(" ・ ");
+    list.appendChild(card);
+  });
+}
+
+async function search(pos, label) {
+  $("list").innerHTML = "";
+  try {
+    const { els, radius } = await findStops(pos);
+    setStatus(els.length ? `${label} ／ 半径 ${fmtDist(radius)} 以内に ${els.length} 件` : `${label} ／ 見つかりませんでした`);
+    render(pos, els);
+  } catch (e) {
+    setStatus("バス停データの取得に失敗しました。通信状況を確認して再試行してください。", true);
+  }
+}
+
+function locate() {
+  if (!navigator.geolocation) { setStatus("このブラウザは位置情報に対応していません。緯度経度を入力してください。", true); return; }
+  setStatus("位置情報を取得しています…");
+  navigator.geolocation.getCurrentPosition(
+    p => search({ lat: p.coords.latitude, lon: p.coords.longitude }, `現在地 (精度 約${Math.round(p.coords.accuracy)}m)`),
+    err => {
+      const msg = err.code === 1 ? "位置情報の利用が許可されていません。ブラウザの設定で許可するか、緯度経度を入力してください。"
+                : "現在地を取得できませんでした。";
+      setStatus(msg, true);
+      $("manual").classList.add("show");
+    },
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
+}
+
+$("refresh").onclick = locate;
+$("manualToggle").onclick = () => $("manual").classList.toggle("show");
+$("manual").onsubmit = e => {
+  e.preventDefault();
+  const lat = parseFloat($("lat").value), lon = parseFloat($("lon").value);
+  if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) { setStatus("緯度経度の値が不正です。", true); return; }
+  search({ lat, lon }, "指定地点");
+};
+locate();
+</script>
+</body>
+</html>
