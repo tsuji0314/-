@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>近くのバス停</title>
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <style>
   :root { --bg:#f4f6f8; --card:#fff; --ink:#1c2430; --sub:#68758a; --accent:#0a6cff; --ok:#12a150; --line:#e3e8ee; }
   @media (prefers-color-scheme: dark) {
@@ -32,6 +33,11 @@
   a { color:var(--accent); text-decoration:none; }
   .err { color:#d33; }
   .foot { color:var(--sub); font-size:.75rem; margin-top:24px; line-height:1.6; }
+  #map { height:300px; border-radius:16px; border:1px solid var(--line); margin:8px 0; display:none; z-index:0; }
+  .pin { width:14px; height:14px; border-radius:50%; background:#fff; border:3px solid var(--accent); box-shadow:0 1px 4px #0006; }
+  .pin.first { width:20px; height:20px; background:var(--accent); border-color:#fff; }
+  .pin.me { background:#e5484d; border-color:#fff; }
+  .card { cursor:pointer; }
   form.manual { display:none; gap:8px; margin:8px 0; }
   form.manual.show { display:flex; }
   form.manual input { flex:1; min-width:0; padding:10px; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--ink); font-size:.95rem; }
@@ -52,6 +58,7 @@
     <input id="lon" placeholder="経度 (例 139.7671)" inputmode="decimal" required>
     <button class="btn" type="submit">検索</button>
   </form>
+  <div id="map"></div>
   <div id="list"></div>
   <p class="foot">
     バス停データ: © OpenStreetMap contributors (Overpass API)。地図に未登録のバス停は表示されません。<br>
@@ -59,6 +66,7 @@
   </p>
 </main>
 
+<script src="vendor/leaflet/leaflet.js"></script>
 <script>
 const ENDPOINTS = [
   "https://overpass-api.de/api/interpreter",
@@ -109,6 +117,28 @@ async function findStops(pos) {
   return { els: [], radius: RADII.at(-1) };
 }
 
+let map, layer;
+function drawMap(pos, stops) {
+  if (typeof L === "undefined") return [];      // 地図ライブラリが読めなくても一覧は使える
+  $("map").style.display = "block";
+  if (!map) {
+    map = L.map("map");
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+      { maxZoom: 19, attribution: "© OpenStreetMap contributors" }).addTo(map);
+    layer = L.layerGroup().addTo(map);
+  }
+  layer.clearLayers();
+  const icon = c => L.divIcon({ className: "", html: `<div class="pin ${c}"></div>`,
+    iconSize: c === "first" ? [20, 20] : [14, 14] });
+  L.marker([pos.lat, pos.lon], { icon: icon("me"), title: "現在地" }).addTo(layer).bindTooltip("現在地");
+  const markers = stops.map((s, i) =>
+    L.marker([s.p.lat, s.p.lon], { icon: icon(i === 0 ? "first" : "") }).addTo(layer)
+      .bindTooltip(s.name + " (" + fmtDist(s.dist) + ")"));
+  map.fitBounds(L.latLngBounds([[pos.lat, pos.lon], ...stops.map(s => [s.p.lat, s.p.lon])]).pad(0.2), { maxZoom: 18 });
+  map.invalidateSize();
+  return markers;
+}
+
 function render(pos, els) {
   const stops = els.map(e => {
     const p = { lat: e.lat, lon: e.lon };
@@ -119,6 +149,7 @@ function render(pos, els) {
 
   const list = $("list");
   list.innerHTML = "";
+  const markers = stops.length ? drawMap(pos, stops) : [];
   if (!stops.length) { list.innerHTML = '<div class="card">周辺にバス停が見つかりませんでした。</div>'; return; }
 
   stops.forEach((s, i) => {
@@ -140,6 +171,11 @@ function render(pos, els) {
       </div>`;
     card.querySelector(".name").textContent = s.name + (s.ref ? ` (${s.ref})` : "");
     card.querySelector(".meta").textContent = meta.join(" ・ ");
+    card.onclick = e => {
+      if (e.target.closest("a") || !markers[i]) return;
+      map.flyTo(markers[i].getLatLng(), 18); markers[i].openTooltip();
+      $("map").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    };
     list.appendChild(card);
   });
 }
